@@ -456,6 +456,10 @@ class CleanupPage(QWidget):
             self._active_action = None  # run is over: the buttons get their labels back
             if action is not None:
                 self.run_finished.emit(action, self._found_files, self._found_bytes)
+                if action == "cleanup":
+                    # Rescan so the list reflects what was actually removed.
+                    self._scan_all()
+                    return
         # The button that started the run turns into "Cancel"; the other one stays disabled.
         self.scan_button.setText("Cancel" if self._active_action == "scan" else "Scan")
         self.cleanup_button.setText("Cancel" if self._active_action == "cleanup" else "Clean up")

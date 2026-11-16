@@ -510,3 +510,5 @@ class ApplicationsPage(QWidget):
             )
         else:
             self.history_added.emit("Applications:remove", f"{len(removed)} removed", "Successfull")
+        # Rescan so the list reflects what was actually removed.
+        self._scan_applications()
