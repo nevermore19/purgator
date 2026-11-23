@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from purgator.database import Database
 from purgator.ui.colors import ACCENT, BACKGROUND, BORDER, STRIPE, TEXT
 from purgator.ui.components import ThinScrollBar, page_layout, rounded_box, set_list_palette
 from purgator.ui.styles import BOX_TITLE_STYLE
@@ -20,8 +21,9 @@ MIN_COLUMN_WIDTHS = {0: 220, 1: 220, 2: 200}
 class HistoryPage(QWidget):
     """The table of the past runs and the log of everything that happened."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, store: Database | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.store = store
         self.history_log = self._build_log()
         self.history_list = self._build_table()
 
@@ -44,6 +46,8 @@ class HistoryPage(QWidget):
 
         layout.addWidget(top)
         layout.addWidget(bottom, stretch=1)
+
+        self._load_persisted()
 
     def _build_log(self) -> QPlainTextEdit:
         log = QPlainTextEdit()
@@ -95,26 +99,54 @@ class HistoryPage(QWidget):
     def add_entry(self, task: str, action: str, status: str) -> None:
         try:
             stamp = QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm:ss")
-            self.history_list.insertRow(0)
-            for c, val in enumerate([str(task), str(action), str(stamp), str(status)]):
-                it = QTableWidgetItem(val)
-                it.setFlags(it.flags() & ~Qt.ItemIsEditable)
-                if c == 1:
-                    it.setToolTip(val)
-                self.history_list.setItem(0, c, it)
-            # stripe all rows
-            for r in range(self.history_list.rowCount()):
-                bg = QColor(STRIPE) if r % 2 == 1 else QColor(BACKGROUND)
-                for c in range(self.history_list.columnCount()):
-                    it = self.history_list.item(r, c)
-                    if it:
-                        it.setBackground(bg)
-            self.history_list.resizeColumnsToContents()
-            for column, width in MIN_COLUMN_WIDTHS.items():
-                if self.history_list.columnWidth(column) < width:
-                    self.history_list.setColumnWidth(column, width)
+            self._insert_entry(str(task), str(action), str(status), str(stamp), persist=True)
         except Exception:
             pass
+
+    def _insert_entry(
+        self, task: str, action: str, status: str, stamp: str, persist: bool
+    ) -> None:
+        if persist and self.store is not None:
+            try:
+                self.store.add_history(task, action, status, stamp)
+            except Exception:
+                pass
+        self.history_list.insertRow(0)
+        for c, val in enumerate([task, action, stamp, status]):
+            it = QTableWidgetItem(val)
+            it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+            if c == 1:
+                it.setToolTip(val)
+            self.history_list.setItem(0, c, it)
+        # stripe all rows
+        for r in range(self.history_list.rowCount()):
+            bg = QColor(STRIPE) if r % 2 == 1 else QColor(BACKGROUND)
+            for c in range(self.history_list.columnCount()):
+                it = self.history_list.item(r, c)
+                if it:
+                    it.setBackground(bg)
+        self.history_list.resizeColumnsToContents()
+        for column, width in MIN_COLUMN_WIDTHS.items():
+            if self.history_list.columnWidth(column) < width:
+                self.history_list.setColumnWidth(column, width)
+
+    def _load_persisted(self) -> None:
+        if self.store is None:
+            return
+        try:
+            entries = self.store.load_history()
+        except Exception:
+            return
+        # load_history returns newest first; inserting at 0 in that order would
+        # reverse it, so insert oldest-to-newest at the top.
+        for entry in reversed(entries):
+            self._insert_entry(
+                entry.get("task", ""),
+                entry.get("action", ""),
+                entry.get("status", ""),
+                entry.get("created_at", ""),
+                persist=False,
+            )
 
     def log(self, message: str) -> None:
         stamp = QTime.currentTime().toString("HH:mm:ss")

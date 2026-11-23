@@ -3,9 +3,9 @@ from __future__ import annotations
 import importlib
 import sys
 
-from PySide6.QtCore import QSettings
 from PySide6.QtGui import QGuiApplication, QPalette
 
+from purgator.database import Database
 from purgator.ui import colors
 
 SETTINGS_KEY = "appearance/theme"
@@ -61,19 +61,20 @@ DARK_COLORS = {
 }
 
 
-def stored_theme(settings: QSettings | None = None) -> str:
-    """The theme chosen in the settings; light is the default."""
-    settings = settings or QSettings()
-    value = str(settings.value(SETTINGS_KEY, DEFAULT))
+def stored_theme(store: Database | None = None) -> str:
+    """The theme chosen in the settings; system is the default."""
+    store = store or Database()
+    value = store.get(SETTINGS_KEY, DEFAULT)
+    if not isinstance(value, str):
+        value = DEFAULT
     return value if value in (LIGHT, DARK, SYSTEM) else DEFAULT
 
 
-def save_theme(name: str, settings: QSettings | None = None) -> None:
+def save_theme(name: str, store: Database | None = None) -> None:
     if name not in (LIGHT, DARK, SYSTEM):
         name = DEFAULT
-    settings = settings or QSettings()
-    settings.setValue(SETTINGS_KEY, name)
-    settings.sync()
+    store = store or Database()
+    store.set(SETTINGS_KEY, name)
 
 
 def system_colors() -> dict[str, str]:

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from purgator.database import Database
 from purgator.scheduler import CronScheduler
 from purgator.tasks import BUILTIN_TASKS, TASKS, PurgeTask, create_task
 from purgator.tasks.builtin import make_custom_path_task
@@ -44,6 +45,27 @@ def scan_root_key(task_id: str) -> str:
     return f"tasks/{task_id}/root"
 
 
+def _migrate_qsettings(store: Database) -> None:
+    """Copy existing QSettings values into SQLite on first run."""
+    legacy = QSettings()
+    for key in legacy.allKeys():
+        if store.get(key, None) is not None:
+            continue
+        value = legacy.value(key)
+        if value is None:
+            continue
+        # QSettings may return strings for values we stored as JSON; try to
+        # decode so the Database keeps typed JSON values.
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value)
+            except (TypeError, ValueError):
+                decoded = value
+            store.set(key, decoded)
+        else:
+            store.set(key, value)
+
+
 NAV_ITEMS = [
     ("overview", "Overview"),
     ("cleanup", "Cleanup"),
@@ -61,11 +83,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Purgator")
         self.resize(1100, 720)
 
-        self.settings = QSettings()
+        self.db = Database()
+        _migrate_qsettings(self.db)
         self._load_custom_tasks()
         self._load_removed_tasks()
         self.runner = TaskRunner(self)
-        self.scheduler = CronScheduler(self.runner, self.make_task, self.settings, self)
+        self.scheduler = CronScheduler(self.runner, self.make_task, self.db, self)
 
         central = QWidget()
         central.setStyleSheet(f"background-color: {BACKGROUND}; color: {TEXT};")
@@ -78,7 +101,7 @@ class MainWindow(QMainWindow):
         content.setContentsMargins(0, 0, 0, 0)
         content.addWidget(self._build_nav())
 
-        self.history = HistoryPage()
+        self.history = HistoryPage(self.db)
         self.overview = OverviewPage(self.runner.pool, self.scheduler)
         self.cleanup = CleanupPage(self.runner, self.make_task)
         self.cleanup.run_finished.connect(self.overview.record_run)
@@ -88,7 +111,7 @@ class MainWindow(QMainWindow):
         self.whitelist.path_changed.connect(self._set_scan_root)
         self.whitelist.task_added.connect(self._add_custom_task)
         self.whitelist.task_removed.connect(self._remove_task)
-        self.settings_page = SettingsPage(self.settings)
+        self.settings_page = SettingsPage(self.db)
         self.settings_page.theme_changed.connect(self._change_theme)
         self.settings_page.task_paths_reset.connect(self._reset_task_paths)
         for page in (self.cleanup, self.applications, self.schedule):
@@ -193,7 +216,7 @@ class MainWindow(QMainWindow):
             bar.hide()
 
     def make_task(self, task_id: str, dry_run: bool = False) -> PurgeTask:
-        root = self.settings.value(scan_root_key(task_id))
+        root = self.db.get(scan_root_key(task_id))
         if root:
             return create_task(task_id, dry_run=dry_run, root=Path(root))
         return create_task(task_id, dry_run=dry_run)
@@ -208,8 +231,7 @@ class MainWindow(QMainWindow):
         return roots
 
     def _set_scan_root(self, task_id: str, root: str) -> None:
-        self.settings.setValue(scan_root_key(task_id), root)
-        self.settings.sync()
+        self.db.set(scan_root_key(task_id), root)
 
     def _reset_task_paths(self) -> None:
         for task_id in list(self._removed_tasks):
@@ -217,11 +239,10 @@ class MainWindow(QMainWindow):
             self.cleanup.add_task_category(task_id, BUILTIN_TASKS[task_id].name)
         self._removed_tasks.clear()
         self._save_removed_tasks()
-        for task_id in TASKS:
+        for task_id in list(TASKS):
             if task_id.startswith(CUSTOM_TASK_PREFIX):
                 continue
-            self.settings.remove(scan_root_key(task_id))
-        self.settings.sync()
+            self.db.remove(scan_root_key(task_id))
         self.whitelist.set_roots(self._scan_roots())
 
     def _remove_task(self, task_id: str) -> None:
@@ -237,17 +258,15 @@ class MainWindow(QMainWindow):
             self._save_removed_tasks()
         else:
             return
-        self.settings.remove(scan_root_key(task_id))
-        self.settings.sync()
+        self.db.remove(scan_root_key(task_id))
         self.cleanup.remove_task_category(task_id)
         self.scheduler.remove_task_jobs(task_id)
 
     def _load_custom_tasks(self) -> None:
         for task_id in [tid for tid in TASKS if tid.startswith(CUSTOM_TASK_PREFIX)]:
             del TASKS[task_id]
-        try:
-            items = json.loads(self.settings.value(CUSTOM_TASKS_KEY, "[]"))
-        except (TypeError, ValueError):
+        items = self.db.get(CUSTOM_TASKS_KEY, [])
+        if not isinstance(items, list):
             items = []
         self._custom_tasks: list[dict[str, str]] = []
         for item in items:
@@ -263,14 +282,10 @@ class MainWindow(QMainWindow):
             self._custom_tasks.append({"id": task_id, "name": name})
 
     def _save_custom_tasks(self) -> None:
-        self.settings.setValue(CUSTOM_TASKS_KEY, json.dumps(self._custom_tasks))
-        self.settings.sync()
+        self.db.set(CUSTOM_TASKS_KEY, self._custom_tasks)
 
     def _load_removed_tasks(self) -> None:
-        try:
-            items = json.loads(self.settings.value(REMOVED_TASKS_KEY, "[]"))
-        except (TypeError, ValueError):
-            items = []
+        items = self.db.get(REMOVED_TASKS_KEY, [])
         self._removed_tasks: set[str] = set()
         if not isinstance(items, list):
             return
@@ -280,16 +295,14 @@ class MainWindow(QMainWindow):
                 TASKS.pop(task_id, None)
 
     def _save_removed_tasks(self) -> None:
-        removed = sorted(self._removed_tasks)
-        self.settings.setValue(REMOVED_TASKS_KEY, json.dumps(removed))
-        self.settings.sync()
+        self.db.set(REMOVED_TASKS_KEY, sorted(self._removed_tasks))
 
     def _add_custom_task(self, name: str, path: str) -> None:
         task_id = f"{CUSTOM_TASK_PREFIX}{uuid.uuid4().hex[:8]}"
         while task_id in TASKS:
             task_id = f"{CUSTOM_TASK_PREFIX}{uuid.uuid4().hex[:8]}"
         TASKS[task_id] = make_custom_path_task(task_id, name)
-        self.settings.setValue(scan_root_key(task_id), path)
+        self.db.set(scan_root_key(task_id), path)
         self._custom_tasks.append({"id": task_id, "name": name})
         self._save_custom_tasks()
         self.cleanup.add_task_category(task_id, name)

@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QFormLayout,
@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from purgator.database import Database
 from purgator.ui import theme
 from purgator.ui.colors import ACCENT, BACKGROUND, BORDER, HOVER, TEXT, TEXT_ON_ACCENT
 from purgator.ui.components import DropdownComboBox, page_layout, rounded_box
@@ -35,11 +36,11 @@ class SettingsPage(QWidget):
 
     def __init__(
         self,
-        settings: QSettings | None = None,
+        store: Database | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.settings = settings or QSettings()
+        self.store = store or Database()
 
         # "Settings" appears only in the top header, not as a page heading.
         layout = page_layout(self)
@@ -72,7 +73,7 @@ class SettingsPage(QWidget):
             view_palette.setColor(QPalette.ColorRole.HighlightedText, QColor(TEXT))
             view.setPalette(view_palette)
 
-        current = theme.stored_theme(self.settings)
+        current = theme.stored_theme(self.store)
         index = self.theme_combo.findData(current)
         self.theme_combo.setCurrentIndex(max(index, 0))
         self.theme_combo.currentIndexChanged.connect(self._on_theme_selected)
@@ -126,10 +127,10 @@ class SettingsPage(QWidget):
         name = self.theme_combo.itemData(index)
         if not name:
             return
-        previous = theme.stored_theme(self.settings)
+        previous = theme.stored_theme(self.store)
         if name == previous:
             return
         changed = theme.resolve(name) != theme.resolve(previous)
-        theme.save_theme(name, self.settings)
+        theme.save_theme(name, self.store)
         if changed:
             self.theme_changed.emit(name)

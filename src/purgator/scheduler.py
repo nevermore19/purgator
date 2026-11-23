@@ -9,8 +9,9 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from croniter import croniter
-from PySide6.QtCore import QObject, QSettings, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
+from purgator.database import Database
 from purgator.tasks import TASKS, PurgeTask
 from purgator.workers import TaskRunner
 
@@ -61,13 +62,13 @@ class CronScheduler(QObject):
         self,
         runner: TaskRunner,
         task_factory: Callable[[str], PurgeTask],
-        settings: QSettings | None = None,
+        store: Database | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.runner = runner
         self.task_factory = task_factory
-        self.settings = settings or QSettings()
+        self.store = store or Database()
         self.jobs: list[Job] = []
         self._next: dict[int, datetime] = {}  # id(job) -> next fire time
         self._timer = QTimer(self)
@@ -190,11 +191,14 @@ class CronScheduler(QObject):
         self.jobs_changed.emit()
 
     def _load(self) -> None:
-        raw = self.settings.value(SETTINGS_KEY, "[]")
-        try:
-            items = json.loads(raw)
-        except (TypeError, ValueError):
-            items = []
+        items = self.store.load_jobs()
+        # Migrate legacy JSON blob from settings (or migrated QSettings) once.
+        if not items:
+            legacy = self.store.get(SETTINGS_KEY, [])
+            if isinstance(legacy, list) and legacy:
+                items = legacy
+                self.store.save_jobs([i for i in legacy if isinstance(i, dict)])
+                self.store.remove(SETTINGS_KEY)
         jobs = []
         for item in items:
             if not isinstance(item, dict):
@@ -217,4 +221,4 @@ class CronScheduler(QObject):
         self._rearm()
 
     def _save(self) -> None:
-        self.settings.setValue(SETTINGS_KEY, json.dumps([asdict(j) for j in self.jobs]))
+        self.store.save_jobs([asdict(j) for j in self.jobs])
