@@ -17,6 +17,14 @@ Qt (PySide6) GUI with background workers and an in-app cron scheduler.
 Tasks: user_cache, stale_files, project_builds. Everything is a dry run unless
 "Dry run" is unchecked in the GUI or --delete is passed.
 
+## Build a binary
+
+    scripts/build.sh           # single file: dist/purgator
+    scripts/build.sh --onedir  # folder dist/purgator/, starts faster
+
+The binary bundles its own Qt (Fusion look, no native theme) and only runs on
+distros with a glibc at least as new as the one it was built on.
+
 ## Schedule
 
 Tasks added on the Schedule page are stored in the database, shown in the table

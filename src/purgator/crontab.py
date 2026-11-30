@@ -42,7 +42,9 @@ def expression(job: Job) -> str:
 
 def command(job: Job) -> str:
     """The command cron runs for one job."""
-    parts = [sys.executable, "-m", "purgator", "--fire-job", job.job_id]
+    # A frozen binary is its own entry point
+    launcher = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "purgator"]
+    parts = [*launcher, "--fire-job", job.job_id]
     prefix = ""
     if xdg := os.environ.get("XDG_DATA_HOME"):
         prefix = f"XDG_DATA_HOME={shlex.quote(xdg)} "

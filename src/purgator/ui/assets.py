@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
@@ -5,7 +6,9 @@ from PySide6.QtGui import QColor, QIcon, QImage, QImageReader, QPainter, QPixmap
 
 from purgator.ui import colors
 
-ICONS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "assets" / "icons"
+# Bundle root when frozen by PyInstaller, repo root otherwise
+_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
+ICONS_DIR = _ROOT / "assets" / "icons"
 
 # The sizes the icon is rasterised at; the widgets pick the closest one.
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256)
