@@ -243,6 +243,8 @@ class SchedulePage(QWidget):
 
         self.scheduler.jobs_changed.connect(self._refresh_jobs)
         self.scheduler.job_fired.connect(self._on_job_fired)
+        self.scheduler.crontab_error.connect(self._on_crontab_error)
+        self._crontab_warning_shown = False
         self._refresh_jobs()
 
     def _build_actions(self):
@@ -306,6 +308,12 @@ class SchedulePage(QWidget):
     def _on_job_fired(self, job: Job, started: bool) -> None:
         note = "" if started else " (skipped, already running)"
         self.logged.emit(f"schedule '{job.describe()}' fired {job.task_id}{note}")
+
+    def _on_crontab_error(self, message: str) -> None:
+        self.logged.emit(f"crontab: {message}")
+        if not self._crontab_warning_shown:
+            self._crontab_warning_shown = True
+            QMessageBox.warning(self, "Crontab not updated", message)
 
     @staticmethod
     def _centered(widget: QWidget) -> QWidget:

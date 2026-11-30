@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from purgator.tasks import TASKS, Cancelled, create_task
@@ -23,13 +24,51 @@ def run_headless(task_id: str, delete: bool, root: str | None) -> int:
     return 0
 
 
+def run_scheduled_job(job_id: str) -> int:
+    """Run one job installed in the crontab, if it is actually due."""
+    from purgator.database import Database
+    from purgator.scheduler import Job, claim_fire, is_due
+    from purgator.tasks import create_task_from_db, load_task_types
+
+    store = Database()
+    raw = next((j for j in store.load_jobs() if j.get("job_id") == job_id), None)
+    if raw is None:
+        print(f"Unknown scheduled job {job_id!r}", file=sys.stderr)
+        return 1
+    job = Job(**raw)
+    now = datetime.now()
+    if not job.enabled or not is_due(job, now) or not claim_fire(job, store, now):
+        return 0
+    load_task_types(store)
+    try:
+        task = create_task_from_db(store, job.task_id, dry_run=False)
+    except KeyError:
+        print(f"Scheduled task {job.task_id!r} no longer exists", file=sys.stderr)
+        return 1
+    try:
+        result = task.run(lambda pct, msg: None, lambda: False)
+    except Cancelled:
+        return 1
+    for path in result.paths:
+        print(path)
+    print(result.summary())
+    store.add_history(
+        "Schedule:run", "-", "Successfull", now.strftime("%Y-%m-%d %H:%M:%S")
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="purgator")
-    parser.add_argument("--run", choices=sorted(TASKS), help="run a task headless and exit")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--run", choices=sorted(TASKS), help="run a task headless and exit")
+    actions.add_argument("--fire-job", help=argparse.SUPPRESS)
     parser.add_argument("--delete", action="store_true", help="actually delete (default is dry run)")
     parser.add_argument("--root", help="directory to operate on (task-specific)")
     args, qt_args = parser.parse_known_args(argv)
 
+    if args.fire_job:
+        return run_scheduled_job(args.fire_job)
     if args.run:
         return run_headless(args.run, args.delete, args.root)
 

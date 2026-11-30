@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS jobs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 position INTEGER NOT NULL,
+                job_id TEXT NOT NULL DEFAULT '',
                 cron TEXT NOT NULL DEFAULT '',
                 task_id TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
@@ -56,6 +58,19 @@ class Database:
                 created_at TEXT NOT NULL
             );
             """
+        )
+        # Databases created before jobs had stable ids need a one-time upgrade.
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(jobs)")}
+        if "job_id" not in columns:
+            self.conn.execute(
+                "ALTER TABLE jobs ADD COLUMN job_id TEXT NOT NULL DEFAULT ''"
+            )
+        blanks = self.conn.execute(
+            "SELECT id FROM jobs WHERE job_id = ''"
+        ).fetchall()
+        self.conn.executemany(
+            "UPDATE jobs SET job_id = ? WHERE id = ?",
+            [(uuid.uuid4().hex, row[0]) for row in blanks],
         )
         self.conn.commit()
 
@@ -86,11 +101,12 @@ class Database:
 
     def load_jobs(self) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT cron, task_id, enabled, start, every, unit "
+            "SELECT job_id, cron, task_id, enabled, start, every, unit "
             "FROM jobs ORDER BY position, id"
         ).fetchall()
         return [
             {
+                "job_id": job_id,
                 "cron": cron,
                 "task_id": task_id,
                 "enabled": bool(enabled),
@@ -98,18 +114,19 @@ class Database:
                 "every": every,
                 "unit": unit,
             }
-            for cron, task_id, enabled, start, every, unit in rows
+            for job_id, cron, task_id, enabled, start, every, unit in rows
         ]
 
     def save_jobs(self, jobs: list[dict[str, Any]]) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM jobs")
             self.conn.executemany(
-                "INSERT INTO jobs(position, cron, task_id, enabled, start, every, unit) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO jobs(position, job_id, cron, task_id, enabled, start, every, unit) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         index,
+                        job.get("job_id") or uuid.uuid4().hex,
                         job.get("cron", ""),
                         job.get("task_id", ""),
                         1 if job.get("enabled", True) else 0,

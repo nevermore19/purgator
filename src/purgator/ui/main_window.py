@@ -20,7 +20,16 @@ from PySide6.QtWidgets import (
 
 from purgator.database import Database
 from purgator.scheduler import CronScheduler
-from purgator.tasks import BUILTIN_TASKS, TASKS, PurgeTask, create_task
+from purgator.tasks import (
+    BUILTIN_TASKS,
+    CUSTOM_TASK_PREFIX,
+    CUSTOM_TASKS_KEY,
+    REMOVED_TASKS_KEY,
+    TASKS,
+    PurgeTask,
+    create_task,
+    scan_root_key,
+)
 from purgator.tasks.builtin import make_custom_path_task
 from purgator.ui.assets import ICONS_DIR, themed_icon
 from purgator.ui.colors import ACCENT, BACKGROUND, BORDER, TEXT
@@ -35,15 +44,6 @@ from purgator.ui.pages import (
 )
 from purgator.ui import theme
 from purgator.workers import TaskRunner
-
-CUSTOM_TASK_PREFIX = "custom_"
-CUSTOM_TASKS_KEY = "whitelist/custom_tasks"
-REMOVED_TASKS_KEY = "whitelist/removed_tasks"
-
-
-def scan_root_key(task_id: str) -> str:
-    return f"tasks/{task_id}/root"
-
 
 def _migrate_qsettings(store: Database) -> None:
     """Copy existing QSettings values into SQLite on first run."""

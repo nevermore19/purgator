@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import calendar
-import json
+import fcntl
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Callable
@@ -11,6 +12,7 @@ from typing import Callable
 from croniter import croniter
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from purgator.crontab import Crontab, CrontabError
 from purgator.database import Database
 from purgator.tasks import TASKS, PurgeTask
 from purgator.workers import TaskRunner
@@ -28,6 +30,7 @@ class Job:
     start: str = ""
     every: int = 0
     unit: str = ""
+    job_id: str = ""
 
     @property
     def is_interval(self) -> bool:
@@ -54,9 +57,52 @@ def _add_months(moment: datetime, months: int) -> datetime:
     return moment.replace(year=year, month=month, day=day)
 
 
+def is_due(job: Job, now: datetime) -> bool:
+    """Whether this invocation matches an interval occurrence.
+
+    Cron decides on its own for raw expressions; interval jobs are called
+    every day at the chosen hour and checked here instead.
+    """
+    if not job.is_interval:
+        return True
+    start = job.start_datetime()
+    if now < start or (now.hour, now.minute) != (start.hour, start.minute):
+        return False
+    if job.unit == "day":
+        return (now.date() - start.date()).days % job.every == 0
+    months = (now.year - start.year) * 12 + now.month - start.month
+    if months % job.every:
+        return False
+    return now.day == _add_months(start, months).day
+
+
+def claim_fire(job: Job, store: Database, now: datetime | None = None) -> bool:
+    """Claim a run so the GUI timer and cron never both delete the same files."""
+    now = now or datetime.now()
+    key = f"scheduler/last_fired/{job.job_id}"
+    lock = store.path.with_name(f"{job.job_id}.lock")
+    with lock.open("a+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        previous_raw = store.get(key, "")
+        if previous_raw:
+            try:
+                previous = datetime.fromisoformat(previous_raw)
+            except ValueError:
+                previous = None
+            if previous is not None:
+                # The GUI timer and cron may fire seconds apart in the same
+                # minute; a later minute is a new, legitimate run.
+                previous_minute = previous.replace(second=0, microsecond=0)
+                if previous_minute == now.replace(second=0, microsecond=0):
+                    return False
+        store.set(key, now.isoformat())
+    return True
+
+
 class CronScheduler(QObject):
     jobs_changed = Signal()
     job_fired = Signal(object, bool)  # Job, started (False if task was already running)
+    crontab_error = Signal(str)
 
     def __init__(
         self,
@@ -64,11 +110,15 @@ class CronScheduler(QObject):
         task_factory: Callable[[str], PurgeTask],
         store: Database | None = None,
         parent: QObject | None = None,
+        crontab: Crontab | None = None,
+        sync_crontab: bool = True,
     ) -> None:
         super().__init__(parent)
         self.runner = runner
         self.task_factory = task_factory
         self.store = store or Database()
+        self.sync_crontab = sync_crontab
+        self.crontab = crontab or Crontab()
         self.jobs: list[Job] = []
         self._next: dict[int, datetime] = {}  # id(job) -> next fire time
         self._timer = QTimer(self)
@@ -99,7 +149,7 @@ class CronScheduler(QObject):
     def add_job(self, cron: str, task_id: str) -> Job:
         if error := self.validate(cron, task_id):
             raise ValueError(error)
-        job = Job(cron.strip(), task_id)
+        job = Job(cron.strip(), task_id, job_id=uuid.uuid4().hex)
         self.jobs.append(job)
         self._changed()
         return job
@@ -116,6 +166,7 @@ class CronScheduler(QObject):
             start=start.isoformat(timespec="minutes"),
             every=every,
             unit=unit,
+            job_id=uuid.uuid4().hex,
         )
         self.jobs.append(job)
         self._changed()
@@ -143,7 +194,16 @@ class CronScheduler(QObject):
     def _changed(self) -> None:
         self._save()
         self._rearm()
+        self._sync_crontab()
         self.jobs_changed.emit()
+
+    def _sync_crontab(self) -> None:
+        if not self.sync_crontab:
+            return
+        try:
+            self.crontab.sync(self.jobs)
+        except CrontabError as exc:
+            self.crontab_error.emit(str(exc))
 
     def _next_time(self, job: Job, now: datetime) -> datetime:
         """The moment the job should run next, after now."""
@@ -184,8 +244,9 @@ class CronScheduler(QObject):
         for job in self.jobs:
             due = self._next.get(id(job))
             if job.enabled and due is not None and due <= now:
-                started = self.runner.run(self.task_factory(job.task_id))
-                self.job_fired.emit(job, started)
+                if claim_fire(job, self.store, now):
+                    started = self.runner.run(self.task_factory(job.task_id))
+                    self.job_fired.emit(job, started)
                 self._next[id(job)] = self._next_time(job, now)
         self._rearm()
         self.jobs_changed.emit()
@@ -199,7 +260,8 @@ class CronScheduler(QObject):
                 items = legacy
                 self.store.save_jobs([i for i in legacy if isinstance(i, dict)])
                 self.store.remove(SETTINGS_KEY)
-        jobs = []
+        jobs: list[Job] = []
+        need_save = False
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -216,9 +278,20 @@ class CronScheduler(QObject):
                     continue
             elif self.validate(job.cron, job.task_id):
                 continue
+            if not job.job_id:
+                job.job_id = uuid.uuid4().hex
+                need_save = True
             jobs.append(job)
         self.jobs = jobs
+        if need_save:
+            self._save()
         self._rearm()
+        if self.sync_crontab:
+            # Restore the managed block if the app was closed when a job changed.
+            try:
+                self.crontab.sync(self.jobs)
+            except CrontabError:
+                pass
 
     def _save(self) -> None:
         self.store.save_jobs([asdict(j) for j in self.jobs])
