@@ -94,10 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     font.setStyleHint(QFont.StyleHint.SansSerif)
     app.setFont(font)
     app.setStyleSheet("QWidget { font-family: 'Noto Sans', sans-serif; }")
-    icon_path = Path(__file__).resolve().parent.parent.parent / "assets" / "icons" / "purgator-icon.svg"
-    if not icon_path.exists():
-        icon_path = Path(__file__).resolve().parent / "assets" / "icons" / "purgator-icon.svg"
+    from purgator.ui.assets import ICONS_DIR
+
     window = MainWindow()
-    window.setWindowIcon(QIcon(str(icon_path)))
+    window.setWindowIcon(QIcon(str(ICONS_DIR / "purgator-icon.svg")))
     window.show()
     return app.exec()
