@@ -25,7 +25,18 @@ Disabling or removing a task updates the crontab too; everything outside those
 markers is left alone. The cron command calls `purgator --fire-job <id>`, which
 re-reads the job from the database so the start date, repeat interval and saved
 scan root are respected. Enabled jobs run with deletion, like the in-app timer.
-A short guard prevents the timer and cron from running the same job twice.
+A short guard prevents the timer, cron and the headless daemon from running the
+same job twice.
+
+Jobs can also run with no GUI at all:
+
+    .venv/bin/purgator --daemon          # or --schedule; stops on Ctrl-C / SIGTERM
+    scripts/enable-scheduler.sh          # installs a systemd --user service
+    scripts/enable-scheduler.sh --remove
+
+The daemon polls the database, uses a lock so only one instance runs, and keeps
+the crontab block in sync. System cron and the daemon are alternatives; running
+both is safe but unnecessary.
 
 The Applications page lists the programs that are installed: the desktop entries
 of the menu, the flatpaks and the snaps. Every row says when the program was
@@ -37,8 +48,10 @@ never) come first. Removing one of the system asks for the root password.
     src/purgator/
       tasks/       purge task definitions (PurgeTask subclasses)
       workers.py   QThreadPool-based runner; GUI updates only via signals
-      scheduler.py cron expressions -> TaskRunner, jobs stored in SQLite
+      jobs.py      shared job logic (no Qt), used by GUI, cron and daemon
+      scheduler.py Qt timer -> TaskRunner, jobs stored in SQLite
       crontab.py   keeps the user's crontab in sync with scheduled jobs
+      headless.py  background scheduler without a GUI
       apps.py      the installed applications: desktop entries, flatpak, snap
       host.py      the way to the host when the app itself lives in a sandbox
       usage.py     when every program was used for the last time

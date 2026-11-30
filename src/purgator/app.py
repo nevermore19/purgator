@@ -27,7 +27,7 @@ def run_headless(task_id: str, delete: bool, root: str | None) -> int:
 def run_scheduled_job(job_id: str) -> int:
     """Run one job installed in the crontab, if it is actually due."""
     from purgator.database import Database
-    from purgator.scheduler import Job, claim_fire, is_due
+    from purgator.jobs import Job, claim_fire, is_due
     from purgator.tasks import create_task_from_db, load_task_types
 
     store = Database()
@@ -37,7 +37,13 @@ def run_scheduled_job(job_id: str) -> int:
         return 1
     job = Job(**raw)
     now = datetime.now()
-    if not job.enabled or not is_due(job, now) or not claim_fire(job, store, now):
+    # With a raw cron expression cron itself decides when to call us; interval
+    # jobs are polled daily and need the date checked here.
+    if (
+        not job.enabled
+        or (job.is_interval and not is_due(job, now))
+        or not claim_fire(job, store, now)
+    ):
         return 0
     load_task_types(store)
     try:
@@ -62,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="purgator")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--run", choices=sorted(TASKS), help="run a task headless and exit")
+    actions.add_argument(
+        "--daemon", "--schedule", dest="daemon", action="store_true",
+        help="run scheduled tasks in the background without the GUI",
+    )
     actions.add_argument("--fire-job", help=argparse.SUPPRESS)
     parser.add_argument("--delete", action="store_true", help="actually delete (default is dry run)")
     parser.add_argument("--root", help="directory to operate on (task-specific)")
@@ -71,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_scheduled_job(args.fire_job)
     if args.run:
         return run_headless(args.run, args.delete, args.root)
+    if args.daemon:
+        from purgator.headless import run_daemon
+
+        return run_daemon()
 
     from PySide6.QtCore import QLoggingCategory
     from PySide6.QtGui import QFont, QIcon

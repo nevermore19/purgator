@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Iterable
 from purgator.database import default_db_path
 
 if TYPE_CHECKING:
-    from purgator.scheduler import Job
+    from purgator.jobs import Job
 
 BEGIN = "# >>> purgator >>>"
 END = "# <<< purgator <<<"
