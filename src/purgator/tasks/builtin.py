@@ -19,6 +19,8 @@ from purgator.tasks.base import (
 
 
 def remove_path(path: Path) -> None:
+    if is_purgator_path(path):
+        return
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
     else:

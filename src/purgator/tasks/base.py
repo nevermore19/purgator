@@ -35,10 +35,19 @@ def purgator_paths() -> tuple[Path, ...]:
         executable,
         data / APP_NAME,
         data / "applications" / f"{APP_NAME}.desktop",
-        data / "icons" / "hicolor" / "scalable" / "apps" / f"{APP_NAME}.svg",
         _xdg_dir("XDG_CACHE_HOME", home / ".cache") / APP_NAME,
         _xdg_dir("XDG_CONFIG_HOME", home / ".config") / APP_NAME,
     ]
+    icons = data / "icons" / "hicolor"
+    paths.append(icons / "scalable" / "apps" / f"{APP_NAME}.svg")
+    for edge in (16, 24, 32, 48, 64, 128, 256, 512):
+        paths.append(icons / f"{edge}x{edge}" / "apps" / f"{APP_NAME}.png")
+    for prefix in {sys.prefix, sys.exec_prefix, os.environ.get("VIRTUAL_ENV", "")}:
+        if not prefix:
+            continue
+        prefix_path = Path(prefix)
+        if prefix_path != Path(getattr(sys, "base_prefix", sys.prefix)):
+            paths.append(prefix_path)
     if bundle := getattr(sys, "_MEIPASS", None):
         bundle_path = Path(bundle)
         paths.append(bundle_path)
