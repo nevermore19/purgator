@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
+from purgator.tasks.base import APP_NAME, is_purgator_path
 from purgator.usage import (
     add_flatpak_times,
     add_jetbrains_times,
@@ -493,6 +494,16 @@ def _in_home(path: Path) -> bool:
 # --- the sources ------------------------------------------------------------
 
 
+def _is_purgator_entry(entry: Path, app: Application) -> bool:
+    """True for the desktop entry that starts Purgator itself."""
+    if entry.stem.lower() == APP_NAME or is_purgator_path(entry):
+        return True
+    if app.icon.strip().lower() == APP_NAME:
+        return True
+    program = Path(app.program).name.lower() if app.program else ""
+    return program in (APP_NAME, f"{APP_NAME}.exe")
+
+
 def _desktop_apps(is_cancelled: CancelCheck) -> list[Application]:
     """The entries of the freedesktop menu."""
     apps: list[Application] = []
@@ -503,8 +514,9 @@ def _desktop_apps(is_cancelled: CancelCheck) -> list[Application]:
                 continue
             if is_cancelled():
                 return apps
-            app = _read_desktop_entry(directory / name, directory)
-            if app is None or app.package in seen:
+            entry = directory / name
+            app = _read_desktop_entry(entry, directory)
+            if app is None or app.package in seen or _is_purgator_entry(entry, app):
                 continue
             seen.add(app.package)
             apps.append(app)

@@ -69,19 +69,24 @@ def _multi_size_icon(image: QImage) -> QIcon:
     return icon
 
 
+def _has_picture(icon: QIcon) -> bool:
+    """True when the icon actually draws something, not just has a name."""
+    return not icon.isNull() and not icon.pixmap(64, 64).isNull()
+
+
 def app_icon() -> QIcon:
     """The application icon, used for the window/taskbar and desktop entry.
 
-    Prefer the icon installed under the same name as the desktop entry so KDE
-    can match it, then fall back to the SVG bundled with the application.
+    The PNGs bundled with the app come first: they work even when the desktop
+    icon theme has a broken copy or Qt cannot load its SVG plugin.
     """
-    themed = QIcon.fromTheme(APP_ICON_NAME)
-    if not themed.isNull():
-        return themed
-
     png = _png_app_icon()
-    if not png.isNull():
+    if _has_picture(png):
         return png
+
+    themed = QIcon.fromTheme(APP_ICON_NAME)
+    if _has_picture(themed):
+        return themed
 
     path = ICONS_DIR / "purgator-icon.svg"
     image = _load_image(path)
