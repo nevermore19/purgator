@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -325,11 +326,7 @@ def removal_command_for(app: Application) -> list[str]:
     return [*_host_prefix(), *command]
 
 
-def remove_application(app: Application) -> tuple[bool, str]:
-    """Remove the application; the answer tells if it worked and why not."""
-    command = removal_command_for(app)
-    if not command:
-        return False, "there is no way to remove it"
+def _run_removal(command: list[str], env: dict[str, str] | None = None) -> tuple[bool, str]:
     try:
         finished = subprocess.run(
             command,
@@ -337,10 +334,80 @@ def remove_application(app: Application) -> tuple[bool, str]:
             stderr=subprocess.STDOUT,
             text=True,
             timeout=REMOVE_TIMEOUT,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError) as error:
         return False, str(error)
     return finished.returncode == 0, finished.stdout.strip()
+
+
+def _missing_auth_agent(output: str) -> bool:
+    """True when pkexec failed because no Polkit agent is running."""
+    text = output.lower()
+    if "authentication agent" in text:
+        return True
+    return "pkexec" in text and "no such file" in text
+
+
+def _askpass_removal(app: Application) -> tuple[bool, str] | None:
+    """Remove with sudo and the desktop's own password dialog.
+
+    This is the fallback for systems where pkexec cannot find a Polkit agent
+    (a fresh desktop or a minimal VM), so the password still shows in a system
+    dialog instead of failing silently.
+    """
+    if _host_prefix():
+        return None
+    command = removal_command(app)
+    if not command or not (command[0] in ROOT_COMMANDS or app.needs_root):
+        return None
+
+    sudo = _which("sudo")
+    kdialog = _which("kdialog")
+    zenity = _which("zenity")
+    ksshaskpass = _which("ksshaskpass")
+    if not sudo or not (kdialog or zenity or ksshaskpass):
+        return None
+
+    if kdialog:
+        script = f'#!/bin/sh\nexec {shlex.quote(kdialog)} --password "$1"\n'
+    elif zenity:
+        script = (
+            "#!/bin/sh\n"
+            f'exec {shlex.quote(zenity)} --password --title="${{1:-sudo}}"\n'
+        )
+    else:
+        script = f'#!/bin/sh\nexec {shlex.quote(ksshaskpass or "")} "$1"\n'
+
+    fd, askpass = tempfile.mkstemp(prefix="purgator-askpass-", suffix=".sh")
+    program = _which(command[0]) or command[0]
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(script)
+        os.chmod(askpass, 0o700)
+        env = dict(os.environ, SUDO_ASKPASS=askpass)
+        return _run_removal(
+            [sudo, "-A", "--", program, *command[1:]],
+            env,
+        )
+    finally:
+        try:
+            os.unlink(askpass)
+        except OSError:
+            pass
+
+
+def remove_application(app: Application) -> tuple[bool, str]:
+    """Remove the application; the answer tells if it worked and why not."""
+    command = removal_command_for(app)
+    if not command:
+        return False, "there is no way to remove it"
+    worked, output = _run_removal(command)
+    if not worked and _missing_auth_agent(output):
+        fallback = _askpass_removal(app)
+        if fallback is not None:
+            return fallback
+    return worked, output
 
 
 # --- the host ---------------------------------------------------------------

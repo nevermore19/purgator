@@ -12,10 +12,17 @@ exec_path="$(readlink -f "$exec_path")"
 
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps_dir="$data_dir/applications"
-icon_dir="$data_dir/icons/hicolor/scalable/apps"
+icons_dir="$data_dir/icons/hicolor"
 
-install -d "$apps_dir" "$icon_dir"
-install -m644 "$project/assets/icons/purgator-icon.svg" "$icon_dir/purgator.svg"
+install -d "$apps_dir"
+install -Dm644 "$project/assets/icons/purgator-icon.svg" \
+    "$icons_dir/scalable/apps/purgator.svg"
+for png in "$project/assets/icons"/purgator-icon-*.png; do
+    [[ -f "$png" ]] || continue
+    size="${png##*-}"
+    size="${size%.png}"
+    install -Dm644 "$png" "$icons_dir/${size}x${size}/apps/purgator.png"
+done
 
 cat > "$apps_dir/purgator.desktop" <<EOF
 [Desktop Entry]
@@ -30,6 +37,9 @@ StartupWMClass=purgator
 EOF
 
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" 2>/dev/null || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f "$data_dir/icons/hicolor" 2>/dev/null || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f "$icons_dir" 2>/dev/null || true
+for cache in kbuildsycoca6 kbuildsycoca5; do
+    command -v "$cache" >/dev/null && "$cache" >/dev/null 2>&1 || true
+done
 
 echo ">> Installed desktop entry for $exec_path"

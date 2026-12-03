@@ -13,8 +13,24 @@ ICONS_DIR = _ROOT / "assets" / "icons"
 # The sizes the icon is rasterised at; the widgets pick the closest one.
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256)
 
+# Bitmap copies of the app icon, so the window icon does not depend on the
+# SVG plugin being present in the bundle.
+APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
+
 # Name used for the desktop entry and the icon theme lookup.
 APP_ICON_NAME = "purgator"
+
+
+def _png_app_icon() -> QIcon:
+    icon = QIcon()
+    for edge in APP_ICON_SIZES:
+        path = ICONS_DIR / f"purgator-icon-{edge}.png"
+        if not path.is_file():
+            continue
+        pixmap = QPixmap(str(path))
+        if not pixmap.isNull():
+            icon.addPixmap(pixmap)
+    return icon
 
 
 def _load_image(path: Path, color: str | None = None) -> QImage | None:
@@ -62,6 +78,10 @@ def app_icon() -> QIcon:
     themed = QIcon.fromTheme(APP_ICON_NAME)
     if not themed.isNull():
         return themed
+
+    png = _png_app_icon()
+    if not png.isNull():
+        return png
 
     path = ICONS_DIR / "purgator-icon.svg"
     image = _load_image(path)
