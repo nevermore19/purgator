@@ -56,6 +56,20 @@ def purgator_paths() -> tuple[Path, ...]:
     return tuple(dict.fromkeys(Path(os.path.abspath(p)) for p in paths))
 
 
+@lru_cache(maxsize=256)
+def _is_purgator_project_dir(path: Path) -> bool:
+    """True when the directory is a Purgator source checkout."""
+    try:
+        pyproject = path / "pyproject.toml"
+        if pyproject.is_file():
+            text = pyproject.read_text(encoding="utf-8", errors="replace")
+            if 'name = "purgator"' in text or "name = 'purgator'" in text:
+                return True
+        return (path / "src" / APP_NAME / "__main__.py").is_file()
+    except OSError:
+        return False
+
+
 def _path_variants(path: Path) -> tuple[Path, ...]:
     absolute = Path(os.path.abspath(path))
     try:
@@ -72,6 +86,15 @@ def is_purgator_path(path: Path) -> bool:
         for root_variant in _path_variants(root):
             if any(v == root_variant or v.is_relative_to(root_variant) for v in variants):
                 return True
+    for variant in variants:
+        probe = variant
+        while True:
+            if _is_purgator_project_dir(probe):
+                return True
+            parent = probe.parent
+            if parent == probe:
+                break
+            probe = parent
     return False
 
 
