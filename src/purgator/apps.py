@@ -326,7 +326,7 @@ def removal_command_for(app: Application) -> list[str]:
     return [*_host_prefix(), *command]
 
 
-def _run_removal(command: list[str], env: dict[str, str] | None = None) -> tuple[bool, str]:
+def _run_removal(command: list[str], env: dict[str, str] | None = None) -> tuple[int, str]:
     try:
         finished = subprocess.run(
             command,
@@ -337,16 +337,27 @@ def _run_removal(command: list[str], env: dict[str, str] | None = None) -> tuple
             env=env,
         )
     except (OSError, subprocess.SubprocessError) as error:
-        return False, str(error)
-    return finished.returncode == 0, finished.stdout.strip()
+        return 127, str(error)
+    return finished.returncode, finished.stdout.strip()
 
 
-def _missing_auth_agent(output: str) -> bool:
-    """True when pkexec failed because no Polkit agent is running."""
-    text = output.lower()
-    if "authentication agent" in text:
+def _pkexec_missing(command: list[str]) -> bool:
+    """True when pkexec is not installed on this system."""
+    return not _host_prefix() and "pkexec" in command and _which("pkexec") is None
+
+
+def _needs_askpass(returncode: int, command: list[str], output: str) -> bool:
+    """True when pkexec could not show a password dialog.
+
+    pkexec exits with 126 when the user dismissed the dialog and with 127 when
+    no authorization could be obtained (including when no agent is running).
+    Checking the code keeps this working with translated error messages.
+    """
+    if returncode in (0, 126) or "pkexec" not in command:
+        return False
+    if "authentication agent" in output.lower():
         return True
-    return "pkexec" in text and "no such file" in text
+    return returncode == 127
 
 
 def _askpass_removal(app: Application) -> tuple[bool, str] | None:
@@ -386,10 +397,11 @@ def _askpass_removal(app: Application) -> tuple[bool, str] | None:
             handle.write(script)
         os.chmod(askpass, 0o700)
         env = dict(os.environ, SUDO_ASKPASS=askpass)
-        return _run_removal(
+        returncode, output = _run_removal(
             [sudo, "-A", "--", program, *command[1:]],
             env,
         )
+        return returncode == 0, output
     finally:
         try:
             os.unlink(askpass)
@@ -402,12 +414,16 @@ def remove_application(app: Application) -> tuple[bool, str]:
     command = removal_command_for(app)
     if not command:
         return False, "there is no way to remove it"
-    worked, output = _run_removal(command)
-    if not worked and _missing_auth_agent(output):
+    if _pkexec_missing(command):
         fallback = _askpass_removal(app)
         if fallback is not None:
             return fallback
-    return worked, output
+    returncode, output = _run_removal(command)
+    if _needs_askpass(returncode, command, output):
+        fallback = _askpass_removal(app)
+        if fallback is not None:
+            return fallback
+    return returncode == 0, output
 
 
 # --- the host ---------------------------------------------------------------
