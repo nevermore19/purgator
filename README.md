@@ -25,6 +25,11 @@ Tasks: user_cache, stale_files, project_builds. Everything is a dry run unless
 The binary bundles its own Qt (Fusion look, no native theme) and only runs on
 distros with a glibc at least as new as the one it was built on.
 
+Linux executables cannot embed an icon, so the app icon is provided by a
+desktop entry. Both `setup.sh` and `build.sh` install one (plus the icon) for
+the current user; rerun `scripts/install-desktop.sh [executable]` to point it at
+a different binary, or set `PURGATOR_SKIP_DESKTOP=1` when building to skip it.
+
 ## Schedule
 
 Tasks added on the Schedule page are stored in the database, shown in the table

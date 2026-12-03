@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_daemon()
 
     from PySide6.QtCore import QLoggingCategory
-    from PySide6.QtGui import QFont, QIcon
+    from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication
 
     # Third-party app icons with heavy masks/filters make QtSvg spam warnings
@@ -95,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication([sys.argv[0], *qt_args])
     app.setOrganizationName("purgator")
     app.setApplicationName("purgator")
+    app.setApplicationDisplayName("Purgator")
+    # KDE matches a window to its .desktop file through this name (Wayland
+    # app_id) and StartupWMClass (X11), which is what gives the taskbar icon.
+    app.setDesktopFileName("purgator")
 
     # The pages read the colours while they are imported, so the theme has to
     # be in place before the main window is built.
@@ -103,14 +107,17 @@ def main(argv: list[str] | None = None) -> int:
     theme.apply()
 
     from purgator.ui import MainWindow
+    from purgator.ui.assets import app_icon
 
     font = QFont("Noto Sans")
     font.setStyleHint(QFont.StyleHint.SansSerif)
     app.setFont(font)
     app.setStyleSheet("QWidget { font-family: 'Noto Sans', sans-serif; }")
-    from purgator.ui.assets import ICONS_DIR
+
+    icon = app_icon()
+    app.setWindowIcon(icon)
 
     window = MainWindow()
-    window.setWindowIcon(QIcon(str(ICONS_DIR / "purgator-icon.svg")))
+    window.setWindowIcon(icon)
     window.show()
     return app.exec()

@@ -22,4 +22,15 @@ esac
     --collect-submodules purgator \
     src/purgator/__main__.py
 
-echo ">> Built: $(ls -d dist/purgator)"
+if [[ "$mode" == "--onedir" ]]; then
+    binary=dist/purgator/purgator
+else
+    binary=dist/purgator
+fi
+echo ">> Built: $binary"
+
+# Linux executables cannot embed an icon; register a desktop entry pointing at
+# the binary so the app menu and taskbar can find the icon.
+if [[ "${PURGATOR_SKIP_DESKTOP:-}" != "1" ]]; then
+    ./scripts/install-desktop.sh "$PWD/$binary"
+fi

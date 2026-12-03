@@ -13,13 +13,11 @@ ICONS_DIR = _ROOT / "assets" / "icons"
 # The sizes the icon is rasterised at; the widgets pick the closest one.
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256)
 
+# Name used for the desktop entry and the icon theme lookup.
+APP_ICON_NAME = "purgator"
 
-def themed_icon(path: Path, color: str | None = None) -> QIcon:
-    """Draw an SVG icon in the colour of the active theme."""
-    if color is None:
-        dark = QColor(colors.BACKGROUND).lightness() < 128
-        color = colors.TEXT if dark else colors.ACCENT
 
+def _load_image(path: Path, color: str | None = None) -> QImage | None:
     reader = QImageReader(str(path))
     size = reader.size()
     if size.isValid():
@@ -28,15 +26,19 @@ def themed_icon(path: Path, color: str | None = None) -> QIcon:
     if image.isNull():
         pixmap = QPixmap(str(path))
         if pixmap.isNull():
-            return QIcon(str(path))
+            return None
         image = pixmap.toImage()
 
-    image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-    painter = QPainter(image)
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(image.rect(), QColor(color))
-    painter.end()
+    if color is not None:
+        image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        painter = QPainter(image)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(image.rect(), QColor(color))
+        painter.end()
+    return image
 
+
+def _multi_size_icon(image: QImage) -> QIcon:
     icon = QIcon()
     for edge in ICON_SIZES:
         pixmap = QPixmap.fromImage(
@@ -49,3 +51,32 @@ def themed_icon(path: Path, color: str | None = None) -> QIcon:
         )
         icon.addPixmap(pixmap)
     return icon
+
+
+def app_icon() -> QIcon:
+    """The application icon, used for the window/taskbar and desktop entry.
+
+    Prefer the icon installed under the same name as the desktop entry so KDE
+    can match it, then fall back to the SVG bundled with the application.
+    """
+    themed = QIcon.fromTheme(APP_ICON_NAME)
+    if not themed.isNull():
+        return themed
+
+    path = ICONS_DIR / "purgator-icon.svg"
+    image = _load_image(path)
+    if image is None:
+        return QIcon(str(path))
+    return _multi_size_icon(image)
+
+
+def themed_icon(path: Path, color: str | None = None) -> QIcon:
+    """Draw an SVG icon in the colour of the active theme."""
+    if color is None:
+        dark = QColor(colors.BACKGROUND).lightness() < 128
+        color = colors.TEXT if dark else colors.ACCENT
+
+    image = _load_image(path, color)
+    if image is None:
+        return QIcon(str(path))
+    return _multi_size_icon(image)

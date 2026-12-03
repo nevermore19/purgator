@@ -51,4 +51,6 @@ else
     .venv/bin/pip install -e '.[qt]'
 fi
 
+./scripts/install-desktop.sh .venv/bin/purgator
+
 .venv/bin/python -c 'import PySide6.QtCore as c; print(">> Ready: Qt", c.qVersion(), "from", c.__file__)'
