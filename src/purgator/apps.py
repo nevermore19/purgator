@@ -302,8 +302,14 @@ def _package_command(source: str, package: str) -> list[str]:
     return []
 
 
-def removal_command_for(app: Application) -> list[str]:
-    """The command that removes the application, the password window included."""
+def needs_root_password(app: Application) -> bool:
+    """True when removing the application needs the administrator password."""
+    command = removal_command(app)
+    return bool(command) and (app.needs_root or command[0] in ROOT_COMMANDS)
+
+
+def removal_command_for(app: Application, password: str | None = None) -> list[str]:
+    """The command that removes the application, the password prompt included."""
     command = removal_command(app)
     if not command:
         return []
@@ -314,18 +320,23 @@ def removal_command_for(app: Application) -> list[str]:
         return [*_host_prefix(), *command]
     if command[0] in ROOT_COMMANDS or app.needs_root:
         program = _which(command[0]) or command[0]
+        if password is not None and _which("sudo"):
+            # sudo -S reads the password from stdin, no terminal needed
+            return [*_host_prefix(), "sudo", "-S", "-p", "", "--", program, *command[1:]]
         return [*_host_prefix(), "pkexec", program, *command[1:]]
     return [*_host_prefix(), *command]
 
 
-def remove_application(app: Application) -> tuple[bool, str]:
+def remove_application(app: Application, password: str | None = None) -> tuple[bool, str]:
     """Remove the application; the answer tells if it worked and why not."""
-    command = removal_command_for(app)
+    command = removal_command_for(app, password)
     if not command:
         return False, "there is no way to remove it"
+    sudo_input = f"{password}\n" if password is not None and "sudo" in command else None
     try:
         finished = subprocess.run(
             command,
+            input=sudo_input,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

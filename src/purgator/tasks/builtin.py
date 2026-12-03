@@ -14,6 +14,7 @@ from purgator.tasks.base import (
     TaskResult,
     dir_size,
     human_size,
+    is_purgator_path,
 )
 
 
@@ -46,6 +47,7 @@ class _EntriesTask(PurgeTask):
             entries = sorted(self.only)  # the user picked what to delete
         else:
             entries = self.candidates(is_cancelled)
+        entries = [path for path in entries if not is_purgator_path(path)]
         for i, path in enumerate(entries, 1):
             if is_cancelled():
                 raise Cancelled
@@ -150,10 +152,13 @@ class ProjectBuildsTask(_EntriesTask):
                     for entry in it:
                         if not entry.is_dir(follow_symlinks=False):
                             continue
+                        path = Path(entry.path)
+                        if is_purgator_path(path):
+                            continue
                         if entry.name in self.TARGETS:
-                            found.append(Path(entry.path))
+                            found.append(path)
                         else:
-                            stack.append(Path(entry.path))
+                            stack.append(path)
             except OSError:
                 continue
         return sorted(found)

@@ -1,14 +1,69 @@
 from __future__ import annotations
 
 import os
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
 # report(percent, message); percent is -1 when progress is indeterminate
 Reporter = Callable[[int, str], None]
 CancelCheck = Callable[[], bool]
+
+APP_NAME = "purgator"
+
+
+def _xdg_dir(env: str, fallback: Path) -> Path:
+    value = os.environ.get(env)
+    return Path(value) if value else fallback
+
+
+@lru_cache(maxsize=1)
+def purgator_paths() -> tuple[Path, ...]:
+    """Paths belonging to this app, which cleanup must never touch."""
+    home = Path.home()
+    package = Path(__file__).resolve().parent.parent
+    source_parent = package.parent
+    app_root = source_parent.parent if source_parent.name == "src" else package
+    data = _xdg_dir("XDG_DATA_HOME", home / ".local" / "share")
+
+    executable = Path(sys.executable)
+    paths = [
+        app_root,
+        executable,
+        data / APP_NAME,
+        data / "applications" / f"{APP_NAME}.desktop",
+        data / "icons" / "hicolor" / "scalable" / "apps" / f"{APP_NAME}.svg",
+        _xdg_dir("XDG_CACHE_HOME", home / ".cache") / APP_NAME,
+        _xdg_dir("XDG_CONFIG_HOME", home / ".config") / APP_NAME,
+    ]
+    if bundle := getattr(sys, "_MEIPASS", None):
+        bundle_path = Path(bundle)
+        paths.append(bundle_path)
+        if bundle_path.is_relative_to(executable.parent):
+            paths.append(executable.parent)
+    return tuple(dict.fromkeys(Path(os.path.abspath(p)) for p in paths))
+
+
+def _path_variants(path: Path) -> tuple[Path, ...]:
+    absolute = Path(os.path.abspath(path))
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return (absolute,)
+    return (absolute,) if resolved == absolute else (absolute, resolved)
+
+
+def is_purgator_path(path: Path) -> bool:
+    """True for the app's own files and everything inside its directories."""
+    variants = _path_variants(path)
+    for root in purgator_paths():
+        for root_variant in _path_variants(root):
+            if any(v == root_variant or v.is_relative_to(root_variant) for v in variants):
+                return True
+    return False
 
 
 class Cancelled(Exception):

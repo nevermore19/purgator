@@ -3,19 +3,28 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
+    QVBoxLayout,
     QWidget,
 )
 
-from purgator.apps import Application, discover_applications, remove_application
+from purgator.apps import (
+    Application,
+    discover_applications,
+    needs_root_password,
+    remove_application,
+)
 from purgator.tasks import Cancelled, human_size
 from purgator.ui.assets import ICONS_DIR, themed_icon
-from purgator.ui.colors import BACKGROUND, STRIPE
+from purgator.ui.colors import BACKGROUND, BORDER, STRIPE, TEXT
 from purgator.ui.components import (
     RowDelegate,
     ThinScrollBar,
@@ -303,6 +312,61 @@ class _ApplicationsScan:
         return apps
 
 
+class _PasswordDialog(QDialog):
+    """Asks for the administrator password before removing system packages."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Administrator password")
+        self.setModal(True)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {BACKGROUND}; color: {TEXT}; }}"
+            f"QLabel {{ font-size: 15px; color: {TEXT}; background: transparent; }}"
+            f"QLineEdit {{ background-color: {BACKGROUND}; color: {TEXT};"
+            f" border: 1px solid {BORDER}; border-radius: 4px; padding: 4px 6px; }}"
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+        layout.addWidget(
+            QLabel(
+                "Removing system applications needs administrator rights.\n"
+                "Enter your password to continue."
+            )
+        )
+
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_edit.setPlaceholderText("Password")
+        layout.addWidget(self.password_edit)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        buttons.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.setStyleSheet(PLAIN_BUTTON_STYLE)
+        cancel.clicked.connect(self.reject)
+        confirm = QPushButton("Continue")
+        confirm.setStyleSheet(PRIMARY_BUTTON_STYLE)
+        confirm.setDefault(True)
+        confirm.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(confirm)
+        layout.addLayout(buttons)
+
+    def password(self) -> str:
+        return self.password_edit.text()
+
+    def accept(self) -> None:
+        if not self.password_edit.text():
+            QMessageBox.warning(
+                self, "Password required", "Enter the administrator password."
+            )
+            return
+        super().accept()
+
+
 class _ApplicationsRemoval:
     """Uninstalls the applications the user ticked.
 
@@ -312,8 +376,9 @@ class _ApplicationsRemoval:
 
     id = "applications_removal"
 
-    def __init__(self, apps: list[Application]) -> None:
+    def __init__(self, apps: list[Application], password: str | None = None) -> None:
         self.apps = apps
+        self.password = password
         self.dry_run = False
 
     def run(self, report, is_cancelled):
@@ -322,7 +387,7 @@ class _ApplicationsRemoval:
             if is_cancelled():
                 raise Cancelled
             report(-1, f"Removing {app.name}…")
-            ok, message = remove_application(app)
+            ok, message = remove_application(app, self.password)
             results.append((app, ok, message))
             report(index * 100 // len(self.apps), f"Removed {app.name}")
         return results
@@ -479,14 +544,22 @@ class ApplicationsPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        password = None
+        if any(needs_root_password(app) for app in apps):
+            dialog = _PasswordDialog(self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            password = dialog.password()
         self._apps_action_was = "remove"
-        self._remove_applications(apps)
+        self._remove_applications(apps, password)
 
-    def _remove_applications(self, apps: list[Application]) -> None:
+    def _remove_applications(self, apps: list[Application], password: str | None = None) -> None:
         """Uninstall the applications; the ones of the system ask for the password."""
         self._apps_action = "remove"
         self.apps_info_label.setText(f"Removing {len(apps)} applications…")
-        self._start_worker(Worker(_ApplicationsRemoval(apps)), self._on_apps_removed)
+        self._start_worker(
+            Worker(_ApplicationsRemoval(apps, password)), self._on_apps_removed
+        )
 
     def _on_apps_removed(self, _task_id: str, results: list) -> None:
         self._apps_action = None
