@@ -302,14 +302,8 @@ def _package_command(source: str, package: str) -> list[str]:
     return []
 
 
-def needs_root_password(app: Application) -> bool:
-    """True when removing the application needs the administrator password."""
-    command = removal_command(app)
-    return bool(command) and (app.needs_root or command[0] in ROOT_COMMANDS)
-
-
-def removal_command_for(app: Application, password: str | None = None) -> list[str]:
-    """The command that removes the application, the password prompt included."""
+def removal_command_for(app: Application) -> list[str]:
+    """The command that removes the application, the password window included."""
     command = removal_command(app)
     if not command:
         return []
@@ -317,26 +311,28 @@ def removal_command_for(app: Application, password: str | None = None) -> list[s
         # only a launcher file: the ones of the user go right here
         if app.path is not None and _in_home(app.path):
             return ["rm", "-f", str(app.path)]
-        return [*_host_prefix(), *command]
     if command[0] in ROOT_COMMANDS or app.needs_root:
         program = _which(command[0]) or command[0]
-        if password is not None and _which("sudo"):
-            # sudo -S reads the password from stdin, no terminal needed
-            return [*_host_prefix(), "sudo", "-S", "-p", "", "--", program, *command[1:]]
-        return [*_host_prefix(), "pkexec", program, *command[1:]]
+        # --disable-internal-agent makes pkexec use the desktop Polkit dialog
+        # instead of trying to read the password from a terminal.
+        return [
+            *_host_prefix(),
+            "pkexec",
+            "--disable-internal-agent",
+            program,
+            *command[1:],
+        ]
     return [*_host_prefix(), *command]
 
 
-def remove_application(app: Application, password: str | None = None) -> tuple[bool, str]:
+def remove_application(app: Application) -> tuple[bool, str]:
     """Remove the application; the answer tells if it worked and why not."""
-    command = removal_command_for(app, password)
+    command = removal_command_for(app)
     if not command:
         return False, "there is no way to remove it"
-    sudo_input = f"{password}\n" if password is not None and "sudo" in command else None
     try:
         finished = subprocess.run(
             command,
-            input=sudo_input,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -577,15 +573,13 @@ def _snap_cli_apps(is_cancelled: CancelCheck) -> list[Application]:
     output = _host_run(["snap", "list"], is_cancelled)
     if not output:
         return []
-    user = os.environ.get("USER", "")
     apps = []
     for line in output.splitlines():
         parts = line.split(None, 5)
         if len(parts) < 4 or parts[0] == "Name":
             continue  # the header of the table
-        name, version, tracking = parts[0], parts[1], parts[3]
-        # a user snap tracks a channel of the user, a system snap does not
-        needs_root = not (user and tracking.endswith("/" + user))
+        name, version = parts[0], parts[1]
+        # snaps are installed system-wide, so removing one always needs root
         apps.append(
             Application(
                 name=name,
@@ -593,7 +587,7 @@ def _snap_cli_apps(is_cancelled: CancelCheck) -> list[Application]:
                 package=name,
                 summary=version,
                 size=_path_size(f"{SNAP_ROOT}/{name}"),
-                needs_root=needs_root,
+                needs_root=True,
                 icon=_snap_icon(name),
             )
         )
